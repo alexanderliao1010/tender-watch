@@ -34,7 +34,7 @@ CACHE_FILE = os.path.join(BASE, "data", "cache.json")
 OUT_FILE = os.path.join(BASE, "docs", "index.html")
 TEMPLATE_FILE = os.path.join(BASE, "template.html")
 
-CACHE_VERSION = 4
+CACHE_VERSION = 5   # 5：修正押標金「X萬Y元」解析，整份重抓
 TENDER_TYPE = re.compile(r"招標|公開取得")
 SKIP_TYPE = re.compile(r"決標|閱覽|定期彙送")
 CLOSED_TYPE = re.compile(r"決標|撤銷|停止|廢標")
@@ -145,17 +145,26 @@ def clean_text(t):
     return re.sub(r"\s+", " ", t or "").strip()[:80]
 
 
+def parse_twd(text):
+    """把「新臺幣91萬6,000元」「100萬元整」「1,835,118元」換成整數元；讀不懂就回 None"""
+    m = re.search(r"(\d[\d,]*(?:\.\d+)?)\s*萬\s*(?:(\d[\d,]*)\s*元)?", text)
+    if m:
+        return int(round(float(m[1].replace(",", "")) * 10000)) + int((m[2] or "0").replace(",", ""))
+    m = re.search(r"(\d[\d,]*)\s*元", text) or re.search(r"新[臺台]幣\s*[:：]?\s*(\d[\d,]*)", text)
+    return int(m[1].replace(",", "")) if m else None
+
+
 def bond_text(d):
     amt = field(d, "押標金額度", "押標金金額")
     need = field(d, "是否須繳納押標金")
-    src = amt or need
-    m = re.search(r"([\d,]{3,})\s*元", src) or re.search(r"新臺幣\s*([\d,]{3,})", src)
-    if m:
-        n = int(m[1].replace(",", ""))
-        return f"{n/10000:,.2f}".rstrip("0").rstrip(".") + " 萬元" if n >= 10000 else f"{n:,} 元"
-    if need.startswith("否"):
+    if not amt and need.startswith("否"):
         return "免繳"
-    return clean_text(src)
+    src = amt or need
+    n = parse_twd(src)
+    # 分區、每區、各…等有條件的寫法，或讀不出金額時，直接顯示原文
+    if n is None or re.search(r"各|每|皆|[甲乙丙丁一二兩南北東西]區", src):
+        return clean_text(src)
+    return f"{n/10000:,.2f}".rstrip("0").rstrip(".") + " 萬元" if n >= 10000 else f"{n:,} 元"
 
 
 def abs_url(u):
